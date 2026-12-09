@@ -27,7 +27,7 @@ import { CATEGORIES, TYPE_BY_SLUG, SLUG_BY_TYPE, SUBAREAS } from '../js/data/cat
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SITE = 'Georgia Lawyer Directory';
-const ORIGIN = 'https://lawyers.artivicolab.com';
+const ORIGIN = 'https://locallawyerlookup.com';
 const YEAR = new Date().getFullYear();
 const V = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const MIN_INDEX = 3;
