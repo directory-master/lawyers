@@ -39,19 +39,29 @@ const SKIP = `<a class="skip-link" href="#main">Skip to content</a>`;
 // Shown only when JavaScript is disabled. The site relies on JS for search,
 // saving, filtering, and near me, so we tell the visitor to turn it on.
 const NOSCRIPT = `<noscript><div class="noscript-banner">This site needs JavaScript. Please turn on JavaScript in your browser to search, save, and use ${SITE}.</div></noscript>`;
-// Google Analytics 4 (gtag.js) with Consent Mode v2. Defaults analytics to
-// "denied" so no GA cookies are set until the visitor accepts the cookie banner
-// (static.js writes gal.consent + calls gtag consent update). Goes in every head.
+// Google Analytics 4 (gtag.js) with Consent Mode v2, region scoped (see
+// OPT_IN_REGIONS below). static.js writes gal.consent and calls consent update
+// when the visitor accepts or declines. Goes in every head.
 const GA_ID = 'G-6PZ4N6YMGJ';
-const GTAG = `<!-- Google tag (gtag.js) -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=${GA_ID}"></script>
+// Opt-in regions for analytics: EEA + UK + Switzerland. Everywhere else (the
+// site's real audience is Georgia, US) analytics is on by default and the banner
+// is an opt-out, which US law allows for first-party analytics. A stored choice
+// from the banner always wins. The tag only runs on the production host, so
+// localhost previews and headless test runs never pollute the GA4 property.
+const OPT_IN_REGIONS = ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE','IS','LI','NO','GB','CH'];
+const PROD_HOST = new URL(ORIGIN).hostname;
+const GTAG = `<!-- Google tag (gtag.js), production host only -->
 <script>
 window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());
-gtag('consent', 'default', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied', wait_for_update: 500 });
-try { if (localStorage.getItem('gal.consent') === 'granted') gtag('consent', 'update', { analytics_storage: 'granted' }); } catch (e) {}
-gtag('config', '${GA_ID}');
+if (location.hostname === '${PROD_HOST}') {
+  gtag('consent', 'default', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'granted' });
+  gtag('consent', 'default', { analytics_storage: 'denied', region: ${JSON.stringify(OPT_IN_REGIONS)}, wait_for_update: 500 });
+  try { var c = localStorage.getItem('gal.consent'); if (c === 'granted' || c === 'denied') gtag('consent', 'update', { analytics_storage: c }); } catch (e) {}
+  gtag('js', new Date());
+  gtag('config', '${GA_ID}');
+  var s = document.createElement('script'); s.async = true; s.src = 'https://www.googletagmanager.com/gtag/js?id=${GA_ID}'; document.head.appendChild(s);
+}
 </script>`;
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -1333,7 +1343,7 @@ infoPage({
 <p>This Privacy Policy explains how ${SITE} handles information. We are an independent directory, not a law firm or lawyer referral service.</p>
 <h2>Information we show</h2><p>Listings are aggregated from public sources and include business name, address, phone, website, ratings, and reviews. We do not sell personal data.</p>
 <h2>Information stored on your device</h2><p>Saved listings, recently viewed listings, and your detected city are stored only in your browser using local storage. They are not uploaded to us.</p>
-<h2>Analytics and cookies</h2><p>We use Google Analytics to understand which pages help people find a lawyer. When you first visit, a cookie banner lets you accept or decline analytics cookies. Until you accept, analytics runs without cookies and does not identify you. If you accept, Google Analytics sets cookies to measure visits. We do not run advertising trackers and we do not sell personal data. You can change your choice by clearing this site's data in your browser.</p>
+<h2>Analytics and cookies</h2><p>We use Google Analytics to understand which pages help people find a lawyer. Google Analytics sets first party cookies to measure visits. In the United States and most other places analytics is on by default and the cookie banner lets you decline; if you decline, analytics stops setting cookies and does not identify you. In the European Economic Area, the United Kingdom and Switzerland, analytics stays off until you accept. We do not run advertising trackers and we do not sell personal data. You can change your choice by clearing this site's data in your browser.</p>
 <h2>Contact</h2><p>Questions about privacy? <a href="${mailtoC('Privacy')}">Contact us</a>.</p>
 </div>`,
 });

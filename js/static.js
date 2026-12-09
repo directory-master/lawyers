@@ -7,7 +7,7 @@
 import { isSaved, toggleSave, markVisited, counts } from './lib/saved.js';
 import { CITY_CENTROIDS } from './data/city-centroids.js';
 import { puffFrom } from './lib/confetti.js';
-import { track, listingOf, grantConsent } from './lib/analytics.js';
+import { track, listingOf, grantConsent, denyConsent } from './lib/analytics.js';
 
 const PIN = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>';
 
@@ -655,9 +655,9 @@ if (docket) {
 }
 
 // ── Cookie consent (GA4 Consent Mode v2) ─────────────────────────────────────
-// The <head> tag defaults analytics_storage to "denied" and reads a stored
-// "granted" choice on load. This banner lets the visitor accept (full GA cookies)
-// or decline (GA stays cookieless). The choice is remembered on this device.
+// The <head> tag sets region scoped defaults (opt-in in EEA/UK/CH, opt-out
+// elsewhere) and re-applies a stored choice on load. Accept grants analytics
+// storage, Decline denies it. The choice is remembered on this device.
 (() => {
   const KEY = 'gal.consent';
   let choice = null;
@@ -669,12 +669,12 @@ if (docket) {
   bar.className = 'consent';
   bar.setAttribute('role', 'dialog');
   bar.setAttribute('aria-label', 'Cookie notice');
-  bar.innerHTML = `<p class="consent-text">We use cookies for analytics to see which pages help people find a lawyer. You can accept or decline. See our <a href="/privacy/">Privacy Policy</a>.</p>
+  bar.innerHTML = `<p class="consent-text">We use analytics cookies to see which pages help people find a lawyer. You can accept or decline at any time. See our <a href="/privacy/">Privacy Policy</a>.</p>
     <div class="consent-btns">
       <button class="consent-btn consent-btn--ghost" data-consent="denied">Decline</button>
       <button class="consent-btn consent-btn--gold" data-consent="granted">Accept</button>
     </div>`;
-  const close = (v) => { save(v); if (v === 'granted') grantConsent(); track('consent_choice', { choice: v }); bar.classList.remove('show'); setTimeout(() => bar.remove(), 300); };
+  const close = (v) => { save(v); if (v === 'granted') grantConsent(); else denyConsent(); track('consent_choice', { choice: v }); bar.classList.remove('show'); setTimeout(() => bar.remove(), 300); };
   bar.addEventListener('click', (e) => { const b = e.target.closest('[data-consent]'); if (b) close(b.dataset.consent); });
   document.body.appendChild(bar);
   requestAnimationFrame(() => bar.classList.add('show'));

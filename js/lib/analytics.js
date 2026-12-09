@@ -26,3 +26,5 @@ export const listingOf = (el) => el?.closest?.('[data-listing-id]')?.dataset.lis
 
 // Consent Mode v2 — flip analytics storage on once the visitor accepts.
 export const grantConsent = () => dl('consent', 'update', { analytics_storage: 'granted' });
+// Decline: turn analytics storage off for the rest of this visit and future ones.
+export const denyConsent = () => dl('consent', 'update', { analytics_storage: 'denied' });
