@@ -4,8 +4,8 @@ Guidance for working in this repo.
 
 ## What this is
 
-**GA.Lawyers** — a zero-backend, **SEO-first static directory** of **lawyers and
-law firms across Georgia**, with a **native-iOS look and feel** and a **reusable
+**Local Lawyer Lookup** — a zero-backend, **SEO-first static directory** of **lawyers and
+law firms, state by state** (Georgia live; rollout order SC, NC, the rest of the South, AL, then north), with a **native-iOS look and feel** and a **reusable
 vanilla-JS component architecture**. Deploys to **GitHub Pages**
 (domain: `https://locallawyerlookup.com`, behind Cloudflare DNS; moved from
 `lawyers.artivicolab.com` in Dec 2026, which was retired without redirects). Made by **Artivicolab**.
@@ -17,6 +17,26 @@ the firm's own site / Google Maps / phone. Free listings make the directory rank
 Sibling project **`~/contractors`** is the same engine for a different vertical —
 consult it for patterns (importer, generator, freemium gate). Most of it ports
 here with only vocabulary changed.
+
+## Multi-state layout (Dec 2026)
+
+- Every state lives under its code: `/ga/`, `/ga/marietta/`, `/ga/area/personal-injury/`.
+  `/` is a national state picker. Shared pages stay at the root: `/search/`,
+  `/saved/`, `/visited/`, `/privacy/`, `/terms/`, `/pricing/`, `/rankings/`.
+- [js/data/states.js](js/data/states.js) is the registry (code, USPS abbr, ZIP range,
+  `live`). The importer accepts rows for every listed state; only `live` states
+  get pages.
+- `npm run build` runs [scripts/build.mjs](scripts/build.mjs): the generator once per
+  live state (`--state ga`, which writes `/<code>/…` and rewrites its own root
+  relative links to the prefix), then once with `--national` (home, shared pages,
+  404, merged sitemap, sw.js, near-me centroids keyed `<code>/<city>`, prune).
+- The law copy in the generator (FACTS, AREA_PROSE, CITY_NOTES, SUB_PROSE) is
+  Georgia law. The generator refuses to build any other state until that copy is
+  split into a per-state module `scripts/states/<code>.mjs`. Do that, with real
+  research, before flipping a state to `live`.
+- Store: `data/cities/<code>/<city>.json`. Georgia listing ids are unchanged;
+  other states' ids end in `-<code>`.
+- Pre-move root URLs (`/marietta/`) forward to `/ga/marietta/` from `404.html`.
 
 ## Versioning + cache-busting
 
@@ -198,9 +218,9 @@ matched before estate-elder** so "Real estate law" never lands in Estate & Elder
   `areaServed`, canonical, OG/Twitter, `<h3>` card names.
 - **CTR-tuned titles** (NO dashes — see "Copy rules"): `Top {Area} in {Place}, GA
   ({YEAR})`; descriptions open with a benefit ("Find and compare…"), ≤ ~155 chars.
-- **Site name is `Georgia Lawyer Directory`** — keep identical across the `<title>`
-  suffix (use a pipe: `… | Georgia Lawyer Directory`), `og:site_name`, and the home
-  `WebSite`+`Organization` `name` (`alternateName: "GA.Lawyers"`).
+- **Site name is `Local Lawyer Lookup`** (was Georgia Lawyer Directory until Dec 2026) — keep
+  identical across the `<title>` suffix (use a pipe: `… | Local Lawyer Lookup`), `og:site_name`,
+  and the national home `WebSite`+`Organization` `name`.
 - Every listing page carries an **`.area-intro`** prose paragraph (reader-facing,
   so Google quotes it instead of scraping a card address dump).
 - The SPA hash routes (`#/city/...`) are **not crawlable** — they exist for the

@@ -54,7 +54,7 @@ export function renderCard(l, { rank = null } = {}) {
   return h('article', {
     class: cls, style: '--ring:' + ringDur(l.id),
     dataset: { listingId: l.id, entity: l.entity, rating: l.rating || 0, reviews: l.reviews || 0,
-      address: l.address || `${l.cityName}, GA`, source: l.source || '', srcUrl: l.sourceUrl || '' },
+      address: l.address || `${l.cityName}, ${l.state || 'GA'}`, source: l.source || '', srcUrl: l.sourceUrl || '' },
   },
     h('div', { class: 'lc-card' },
       // outer letterhead band (sits above the photo, never over it)

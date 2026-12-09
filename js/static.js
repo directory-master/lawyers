@@ -329,14 +329,14 @@ function goNear(btn) {
   if (geo.slug && CITY_CENTROIDS[geo.slug]) { location.href = `/${geo.slug}/`; return; }
   const orig = btn.innerHTML;
   btn.innerHTML = '<span>Finding your city…</span>'; btn.disabled = true;
-  const bail = () => { location.href = '/directory/'; };
+  const bail = () => { location.href = '/'; };
   if (!navigator.geolocation) return bail();
   navigator.geolocation.getCurrentPosition(
     p => {
       const { latitude, longitude } = p.coords;
       const s = nearestCity(latitude, longitude);
       if (s) saveGeo(s, latitude, longitude);
-      location.href = s ? `/${s}/` : '/directory/';
+      location.href = s ? `/${s}/` : '/';
     },
     () => { btn.innerHTML = orig; btn.disabled = false; bail(); },
     GEO_OPTS);

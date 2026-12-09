@@ -1,14 +1,14 @@
 {
   "name": "ga-lawyers",
-  "version": "0.39.0",
+  "version": "0.40.0",
   "private": true,
-  "description": "Georgia Lawyer Directory — zero-backend, SEO-first static directory of lawyers & law firms across Georgia.",
+  "description": "Georgia Lawyer Directory \u2014 zero-backend, SEO-first static directory of lawyers & law firms across Georgia.",
   "type": "module",
   "scripts": {
     "import": "node scripts/import-csv.mjs",
     "import:google": "node scripts/import-google.mjs",
     "scan": "node scripts/scan-downloads.mjs",
-    "build:pages": "node scripts/generate-pages.mjs",
+    "build:pages": "node scripts/build.mjs",
     "build": "npm run build:pages",
     "serve": "python3 -m http.server 8000",
     "dev": "npm run build && npm run serve"

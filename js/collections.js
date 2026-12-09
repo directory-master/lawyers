@@ -37,7 +37,7 @@ if (mode === 'saved') {
   const input = document.querySelector('[data-search-page] input');
   const search = (q) => {
     const ql = q.trim().toLowerCase();
-    if (!ql) { paint([], 'Search Georgia lawyers', 'By name, city, county, ZIP, or practice area.'); return; }
+    if (!ql) { paint([], 'Search lawyers', 'By name, city, county, ZIP, or practice area.'); return; }
     const res = S.LAWYERS.filter(l =>
       l.name.toLowerCase().includes(ql) || l.cityName.toLowerCase().includes(ql) ||
       l.type.toLowerCase().includes(ql) || (l.countyName || '').toLowerCase().includes(ql) ||
@@ -49,7 +49,7 @@ if (mode === 'saved') {
     const url = new URL(location);
     if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
     history.replaceState(null, '', url);
-    document.title = q ? `“${q}” | Georgia Lawyer Directory` : 'Search Georgia Lawyers | Georgia Lawyer Directory';
+    document.title = q ? `“${q}” | Local Lawyer Lookup` : 'Search Lawyers | Local Lawyer Lookup';
     search(q);
   };
   if (input) {

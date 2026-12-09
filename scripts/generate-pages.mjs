@@ -24,9 +24,27 @@ import { fileURLToPath } from 'node:url';
 import { IMPORTED } from '../js/data/lawyers-imported.js';
 import { CITY_COUNTY } from '../js/data/ga-counties.js';
 import { CATEGORIES, TYPE_BY_SLUG, SLUG_BY_TYPE, SUBAREAS } from '../js/data/categories.js';
+import { STATES, STATE_BY_CODE } from '../js/data/states.js';
+
+// ── build mode ────────────────────────────────────────────────────────────────
+// The site is multi-state. scripts/build.mjs runs this generator once per live
+// state (`--state ga`), which writes that state's pages under /<code>/, then once
+// with `--national`, which writes the shared pages (home state picker, search,
+// saved, visited, info pages, 404, sitemap, robots, sw.js, near-me centroids)
+// and prunes stale folders using every run's written paths.
+const ARGV = process.argv.slice(2);
+const NATIONAL = ARGV.includes('--national');
+const ST = NATIONAL ? null : STATE_BY_CODE[(ARGV[ARGV.indexOf('--state') + 1] || 'ga')];
+if (!NATIONAL && !ST) throw new Error(`unknown state: ${ARGV.join(' ')}`);
+// The page copy below (law facts, court notes, focus prose) is Georgia law.
+// Until it moves into a per-state facts module, refuse to publish another state
+// with Georgia statutes on it.
+if (!NATIONAL && ST.code !== 'ga') throw new Error(`No law facts module for ${ST.name} yet (scripts/states/${ST.code}.mjs). Write it before building /${ST.code}/.`);
+const LIVE_STATES = STATES.filter(s => s.live);
+const DEFAULT_STATE = LIVE_STATES[0].code;
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const SITE = 'Georgia Lawyer Directory';
+const SITE = 'Local Lawyer Lookup';
 const ORIGIN = 'https://locallawyerlookup.com';
 const YEAR = new Date().getFullYear();
 const V = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
@@ -140,7 +158,7 @@ const svg = (name, size = 18, fill = false) => `<span class="icon"><svg viewBox=
 const avgRating = (list) => { const r = list.filter(l => l.rating); return r.length ? (r.reduce((s, l) => s + l.rating, 0) / r.length) : null; };
 
 // ─── normalize + facets (mirrors js/lib/store.js) ─────────────────────────────
-const LAWYERS = IMPORTED.map(l => {
+const LAWYERS = IMPORTED.filter(l => NATIONAL || (l.state || 'GA') === ST.abbr).map(l => {
   const countyName = CITY_COUNTY[l.city] || null;
   return { ...l, typeSlug: SLUG_BY_TYPE[l.type] || 'general-practice', countyName, countySlug: countyName ? kebab(countyName) : null };
 });
@@ -164,6 +182,10 @@ const AREAS = CATEGORIES.map(c => ({ slug: c.slug, name: c.type, group: c.group,
 const citySlugs = new Set(CITIES.map(c => c.slug));
 const centroid = (list) => { const g = list.filter(l => l.lat != null); if (!g.length) return null; return { lat: g.reduce((s, l) => s + l.lat, 0) / g.length, lng: g.reduce((s, l) => s + l.lng, 0) / g.length }; };
 const CITY_CENT = new Map(CITIES.map(c => [c.slug, centroid(c.listings)]));
+// "<city>/<area>" pairs that get a page, so links never point at a page that
+// was never generated (the Related chips and focus crumbs used to).
+const CITY_AREA = new Set(LAWYERS.map(l => `${l.city}/${l.typeSlug}`));
+const hasCityArea = (city, area) => CITY_AREA.has(`${city}/${area}`);
 
 // Sub-area (focus) pages. A city gets /<city>/<focus>/ when at least MIN_FOCUS
 // of its listings name that focus (indexed from MIN_INDEX); the state gets
@@ -483,12 +505,35 @@ const writeIfChanged = (file, html) => {
   writeFileSync(file, html);
   return true;
 };
+// Paths shared by every state (assets, app shells, legal pages) are never
+// prefixed. Everything else the generator links to is a state page.
+const SHARED_SEG = new Set(['css', 'js', 'assets', 'search', 'saved', 'visited', 'privacy', 'terms', 'pricing', 'rankings',
+  'manifest.json', 'sw.js', 'sitemap.xml', 'robots.txt', 'browserconfig.xml', 'lawyer']);
+const isShared = (seg) => SHARED_SEG.has(seg) || /^(favicon|apple-icon|android-icon|ms-icon|icon-|google|background-)/.test(seg);
+// State run: "/marietta/" → "/ga/marietta/", "/" → "/ga/".
+const statePath = (p) => { const seg = p.split(/[/?#]/)[0]; return seg && isShared(seg) ? p : (p ? `${ST.code}/${p}` : `${ST.code}/`); };
+// National run: home stays home; the browse hubs fold into the state picker at
+// "/"; other state links (footer practice areas, leaderboards) go to the first
+// live state until there is a national version of them.
+const nationalPath = (p) => {
+  const seg = p.split(/[/?#]/)[0];
+  if (!seg || isShared(seg) || STATE_BY_CODE[seg]) return p;
+  if (seg === 'directory' || seg === 'areas') return '';
+  return `${DEFAULT_STATE}/${p}`;
+};
+const ORIGIN_RE = new RegExp(ORIGIN.replace(/[.]/g, '\\.') + '/([^"\\s<)\\\\]*)', 'g');
+const rewriteLinks = (html, fix) => html
+  .replace(/(href|action)="\/(?!\/)([^"]*)"/g, (m, a, p) => `${a}="/${fix(p)}"`)
+  .replace(ORIGIN_RE, (m, p) => `${ORIGIN}/${fix(p)}`);
+const fixLinks = (html) => rewriteLinks(html, NATIONAL ? nationalPath : statePath);
+
 const out = (urlPath, html, { index = true, priority = 0.5 } = {}) => {
-  const clean = urlPath.replace(/^\/?/, '').replace(/\/?$/, '');
+  const base = urlPath.replace(/^\/?/, '').replace(/\/?$/, '');
+  const clean = NATIONAL ? base : (base ? `${ST.code}/${base}` : ST.code);
   written.add(clean);
   mkdirSync(join(ROOT, clean), { recursive: true });
-  const changed = writeIfChanged(join(ROOT, clean, 'index.html'), html);
-  if (index) sitemap.push({ loc: ORIGIN + '/' + clean + '/', priority, changed });
+  const changed = writeIfChanged(join(ROOT, clean, 'index.html'), fixLinks(html));
+  if (index) sitemap.push({ loc: clean ? `${ORIGIN}/${clean}/` : `${ORIGIN}/`, priority, changed });
 };
 
 // ─── markup ────────────────────────────────────────────────────────────────────
@@ -610,7 +655,7 @@ function footerHTML() {
     <div><div class="foot-h">The directory</div><nav class="foot-links"><a href="https://artivicolab.com" target="_blank" rel="noopener">About Artivicolab</a><a href="${m(SITE)}">Contact us</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a></nav></div>
   </div>
   <p class="foot-disclaimer"><b>Attorney advertising.</b> ${SITE} is an independent directory, not a law firm or lawyer referral service, and does not provide legal advice or endorse any attorney. Listings marked Premium are paid placements; rankings reflect ratings and verified reviews and are not for sale. Prior results do not guarantee a similar outcome. Contacting an attorney through this site does not create an attorney client relationship.</p>
-  <div class="foot-brand">${TEMPLE}<div><div class="foot-brand-name">${SITE}</div><div class="foot-brand-tag">Every licensed attorney in Georgia.</div></div><div class="foot-copy">© ${YEAR}<br>Atlanta, GA</div></div>
+  <div class="foot-brand">${TEMPLE}<div><div class="foot-brand-name">${SITE}</div><div class="foot-brand-tag">Local lawyers, state by state.</div></div><div class="foot-copy">© ${YEAR}<br>Atlanta, GA</div></div>
   <p class="foot-made">Made by <a href="https://artivicolab.com" target="_blank" rel="noopener">Artivicolab</a> · <a href="${m(SITE)}">Contact</a></p>
   <p class="foot-credit">Listing photos via Bing Maps.</p>
 </footer>`;
@@ -668,10 +713,10 @@ function docketHTML(list) {
 // Top bar: brand + animated "Install" button (revealed by static.js when the
 // browser supports installation) + Browse all.
 function headerHTML() {
-  return `<header class="static-header"><a class="static-brand" href="/">${SITE}</a><div class="static-actions"><button class="install-btn" data-install>${svg('download', 16)}<span>Install</span></button><a class="static-browse" href="/directory/">Browse all</a></div></header>`;
+  return `<header class="static-header"><a class="static-brand" href="/">${SITE}</a><div class="static-actions"><button class="install-btn" data-install>${svg('download', 16)}<span>Install</span></button><a class="static-browse" href="/">Browse all</a></div></header>`;
 }
 // Shared PWA + social head tags.
-const HEAD_PWA = `<link rel="manifest" href="/manifest.json"><link rel="apple-touch-icon" sizes="180x180" href="/apple-icon-180x180.png"><link rel="icon" type="image/svg+xml" href="/assets/icon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png"><link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png"><link rel="shortcut icon" href="/favicon.ico"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="GA Lawyers">`;
+const HEAD_PWA = `<link rel="manifest" href="/manifest.json"><link rel="apple-touch-icon" sizes="180x180" href="/apple-icon-180x180.png"><link rel="icon" type="image/svg+xml" href="/assets/icon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png"><link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png"><link rel="shortcut icon" href="/favicon.ico"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Lawyer Lookup">`;
 
 function pageShell({ title, desc, canonical, h1, sub, eyebrow, intro, breadcrumbs, jsonld, body, index = true, geo = null, tab = 'browse' }) {
   const crumbHTML = breadcrumbs.map((b, i) => i < breadcrumbs.length - 1
@@ -774,6 +819,8 @@ ${faq.length ? dl(faq) : ''}
   out(urlPath, pageShell({ title, desc: metaDesc, canonical, h1, sub, eyebrow, intro, breadcrumbs, jsonld: { '@context': 'https://schema.org', '@graph': graph }, body, index, geo, tab: urlPath.startsWith('area/') ? 'areas' : 'browse' }), { index, priority });
 }
 
+if (!NATIONAL) {  // ── state pages: everything until the national block ──
+
 // ── cities ───────────────────────────────────────────────────────────────────
 for (const c of CITIES) {
   const g = groupEntity(c.listings), avg = avgRating(c.listings), tp = top(c.listings, 1)[0];
@@ -844,7 +891,7 @@ for (const c of CITIES) {
       listings: list,
       sections: [
         linkSection(`${short} focus in ${c.name}`, (CITY_FOCUS.get(c.slug) || []).filter(f => f.sub.parent === a.slug).map(f => chip(focusHref(c.slug, f.sub), f.sub.label, f.matches.length))),
-        linkSection('Related', [chip(`/${c.slug}/`, `All ${c.name} lawyers`, c.count), chip(`/area/${a.slug}/`, `${short} statewide`, a.count), ...near.slice(0, 3).map(n => chip(`/${n.slug}/${a.slug}/`, `${short} in ${n.name}`))]),
+        linkSection('Related', [chip(`/${c.slug}/`, `All ${c.name} lawyers`, c.count), chip(`/area/${a.slug}/`, `${short} statewide`, a.count), ...near.filter(n => hasCityArea(n.slug, a.slug)).slice(0, 3).map(n => chip(`/${n.slug}/${a.slug}/`, `${short} in ${n.name}`))]),
       ].filter(Boolean),
       faq: aFaq, index: list.length >= MIN_INDEX, priority: 0.6, geo: { placename: `${c.name}, GA`, ...(CITY_CENT.get(c.slug) || {}) },
       cap: CAP.cityArea, capNote: `See all ${c.name} lawyers or the statewide ${short.toLowerCase()} list for the rest.`,
@@ -868,12 +915,12 @@ for (const c of CITIES) {
       h1: `${sub.label} Lawyers in ${c.name}, GA`, sub: `${nf(matches.length)} ${matches.length === 1 ? 'listing' : 'listings'} · ${c.name}`,
       eyebrow: `${c.name}, GA · ${parentShort}`,
       intro: `${sub.label} lawyers in ${c.name}, Georgia: ${nf(matches.length)} ${matches.length === 1 ? 'practice that names' : 'practices that name'} ${lbl} work, ranked by rating and reviews, followed by other ${parentShort.toLowerCase()} lawyers in ${c.name}.`,
-      breadcrumbs: [{ name: 'Home', href: '/' }, { name: c.name, href: `/${c.slug}/` }, { name: parentShort, href: `/${c.slug}/${sub.parent}/` }, { name: sub.label, href: focusHref(c.slug, sub) }],
+      breadcrumbs: [{ name: 'Home', href: '/' }, { name: c.name, href: `/${c.slug}/` }, ...(hasCityArea(c.slug, sub.parent) ? [{ name: parentShort, href: `/${c.slug}/${sub.parent}/` }] : []), { name: sub.label, href: focusHref(c.slug, sub) }],
       listings: matches,
       listTitle: `Top rated ${lbl} lawyers in ${c.name}`,
       nearby: rest.length ? { name: c.name, listings: [...rest].sort(byRank).slice(0, 20), title: `More ${parentShort.toLowerCase()} lawyers in ${c.name}`, tagline: 'Also handle these cases' } : null,
       sections: [linkSection('Related', [
-        chip(`/${c.slug}/${sub.parent}/`, `All ${parentShort.toLowerCase()} lawyers in ${c.name}`, matches.length + rest.length),
+        hasCityArea(c.slug, sub.parent) ? chip(`/${c.slug}/${sub.parent}/`, `All ${parentShort.toLowerCase()} lawyers in ${c.name}`, matches.length + rest.length) : null,
         chip(`/area/${sub.parent}/${sub.slug}/`, `${sub.label} statewide`, STATE_FOCUS.find(x => x.sub.slug === sub.slug)?.matches.length),
         chip(`/${c.slug}/`, `All ${c.name} lawyers`, c.count),
         ...near.map(n => chip(focusHref(n.slug, sub), `${sub.label} in ${n.name}`)),
@@ -1205,8 +1252,8 @@ ${lawyerCtaHTML()}
 <section class="home-section"><div class="section-head"><h2 class="section-title">Frequently asked questions</h2></div>${homeFaqHTML()}</section>
 <p style="margin:8px 0 0"><a class="chip" href="/directory/">Browse all ${nf(CITIES.length)} cities and ${nf(COUNTIES.length)} counties →</a></p>`;
   const ld = { '@context': 'https://schema.org', '@graph': [
-    { '@type': 'WebSite', name: SITE, alternateName: 'GA.Lawyers', url: ORIGIN + '/', potentialAction: { '@type': 'SearchAction', target: ORIGIN + '/search/?q={query}', 'query-input': 'required name=query' } },
-    { '@type': 'Organization', name: SITE, alternateName: 'GA.Lawyers', url: ORIGIN + '/', areaServed: 'US-GA' },
+    { '@type': 'CollectionPage', name: `Find a Lawyer in ${ST.name}`, url: ORIGIN + '/', about: { '@type': 'State', name: ST.name } },
+    crumbLd([{ name: 'Home', href: '/' }]),
   ] };
   const html = `<!doctype html>
 <html lang="en">
@@ -1219,7 +1266,7 @@ ${GTAG}
 <meta name="theme-color" content="#1a1a1f" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1a1f" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="GA Lawyers">
+<meta name="apple-mobile-web-app-title" content="Lawyer Lookup">
 <meta name="geo.region" content="US-GA">
 <link rel="canonical" href="${ORIGIN}/">
 <meta property="og:type" content="website">
@@ -1243,7 +1290,45 @@ ${tabBarHTML('home')}
 <script type="module" src="/js/static.js"></script>
 </body>
 </html>`;
-  writeFileSync(join(ROOT, 'index.html'), html);
+  out('', html, { priority: 0.9 });
+})();
+
+}  // end state pages (!NATIONAL)
+
+const BUILD_DIR = join(ROOT, 'scripts/.build');
+if (!NATIONAL) {
+  // Hand this state's sitemap entries and written folders to the national pass.
+  mkdirSync(BUILD_DIR, { recursive: true });
+  writeFileSync(join(BUILD_DIR, `state-${ST.code}.json`), JSON.stringify({ code: ST.code, sitemap, written: [...written] }));
+  console.log(`/${ST.code}/: ${sitemap.length} indexable pages · cities ${nf(CITIES.length)} · counties ${nf(COUNTIES.length)} · zips ${nf(ZIPS.length)} · areas ${AREAS.length}`);
+}
+
+if (NATIONAL) {  // ── national pages ──────────────────────────────────────────
+
+// ── home: state picker ──────────────────────────────────────────────────────
+(function nationalHome() {
+  const live = LIVE_STATES.map(s => ({ s, n: LAWYERS.filter(l => (l.state || 'GA') === s.abbr).length })).filter(x => x.n);
+  const next = STATES.filter(s => !s.live).slice(0, 3).map(s => s.name);
+  const crumbs = [{ name: 'Home', href: '/' }];
+  const body = `
+<section class="home-section">${linkSection('Choose your state', live.map(({ s, n }) => chip(`/${s.code}/`, s.name, n)))}</section>
+<section class="home-section page-about"><div class="section-head"><h2 class="section-title">About ${SITE}</h2></div>${para(
+    `${SITE} lists ${nf(LAWYERS.length)} lawyers and law firms, gathered from public sources and ranked by published ratings and review counts. Pick your state, then your city or the kind of case you have: personal injury, criminal defense, divorce and family law, bankruptcy, estate planning and more.`,
+    `Each state section explains how that area of law works there and which courts hear the case, so you know what to ask before you call.${next.length ? ` ${joinList(next)} are next.` : ''}`,
+    `It is a directory, not a referral service. We do not vet, endorse or recommend any lawyer, and nothing here is legal advice.`,
+  )}</section>`;
+  const jsonld = { '@context': 'https://schema.org', '@graph': [
+    { '@type': 'WebSite', name: SITE, url: ORIGIN + '/', potentialAction: { '@type': 'SearchAction', target: ORIGIN + '/search/?q={query}', 'query-input': 'required name=query' } },
+    { '@type': 'Organization', name: SITE, url: ORIGIN + '/', logo: ORIGIN + '/assets/og.png' },
+    crumbLd(crumbs),
+  ] };
+  out('', pageShell({
+    title: `${SITE} | Find a Lawyer Near You (${YEAR})`,
+    desc: `Find and compare ${nf(LAWYERS.length)} local lawyers and law firms by state, city and practice area, ranked by public ratings and reviews.`,
+    canonical: ORIGIN + '/', h1: 'Find a lawyer near you', eyebrow: SITE,
+    sub: `${nf(LAWYERS.length)} lawyers and law firms in ${live.map(x => x.s.name).join(', ')}`,
+    breadcrumbs: crumbs, jsonld, body, tab: 'home',
+  }), { priority: 1.0 });
 })();
 
 // ── dynamic pages (search / saved / visited) — static shell + collections.js ──
@@ -1278,17 +1363,27 @@ ${body}
 }
 // /search/ is an empty shell until JS runs, so it has nothing for Google to
 // rank; noindex keeps it out of the way of the real pages (it stays crawlable).
-appShell({ urlPath: 'search', title: `Search Georgia Lawyers | ${SITE}`, desc: `Search ${nf(LAWYERS.length)} Georgia lawyers and law firms by name, city, county, ZIP, or practice area.`, h1: 'Search', eyebrow: 'Find a lawyer', mode: 'search', index: false });
-appShell({ urlPath: 'saved', title: `Saved Lawyers | ${SITE}`, desc: `Your saved Georgia lawyers and law firms.`, h1: 'Saved', eyebrow: 'Your shortlist', mode: 'saved' });
+appShell({ urlPath: 'search', title: `Search Lawyers | ${SITE}`, desc: `Search ${nf(LAWYERS.length)} lawyers and law firms by name, city, county, ZIP, or practice area.`, h1: 'Search', eyebrow: 'Find a lawyer', mode: 'search', index: false });
+appShell({ urlPath: 'saved', title: `Saved Lawyers | ${SITE}`, desc: `Your saved lawyers and law firms.`, h1: 'Saved', eyebrow: 'Your shortlist', mode: 'saved' });
 appShell({ urlPath: 'visited', title: `Recently Visited | ${SITE}`, desc: `Lawyers you recently viewed.`, h1: 'Visited', eyebrow: 'Recently viewed', mode: 'visited' });
 
 // city centroids for client-side "near me" → nearest city redirect
-writeFileSync(join(ROOT, 'js/data/city-centroids.js'),
-  '// AUTO-GENERATED by scripts/generate-pages.mjs — slug → {lat,lng,name,n} for near-me.\n' +
-  'export const CITY_CENTROIDS = ' + JSON.stringify(Object.fromEntries(CITIES.filter(c => CITY_CENT.get(c.slug)).map(c => {
-    const ct = CITY_CENT.get(c.slug);
-    return [c.slug, { lat: +ct.lat.toFixed(4), lng: +ct.lng.toFixed(4), name: c.name, n: c.count }];
-  }))) + ';\n');
+{
+  const byKey = new Map();
+  for (const l of LAWYERS) {
+    const st = STATES.find(s => s.abbr === (l.state || 'GA'));
+    if (!st || !st.live || l.lat == null) continue;
+    const k = `${st.code}/${l.city}`;
+    (byKey.get(k) || byKey.set(k, { name: l.cityName, pts: [] }).get(k)).pts.push(l);
+  }
+  const cents = {};
+  for (const [k, v] of byKey) {
+    const c = centroid(v.pts); if (c) cents[k] = { lat: +c.lat.toFixed(4), lng: +c.lng.toFixed(4), name: v.name, n: v.pts.length };
+  }
+  writeFileSync(join(ROOT, 'js/data/city-centroids.js'),
+    '// AUTO-GENERATED by scripts/generate-pages.mjs — "<state>/<city>" → {lat,lng,name,n} for near-me.\n' +
+    'export const CITY_CENTROIDS = ' + JSON.stringify(cents) + ';\n');
+}
 
 // ── info pages (pricing / privacy / terms) ───────────────────────────────────
 function infoPage({ urlPath, title, desc, h1, eyebrow, body }) {
@@ -1360,19 +1455,31 @@ infoPage({
 });
 
 // ── 404 ────────────────────────────────────────────────────────────────────────
-writeFileSync(join(ROOT, '404.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8">${GTAG}<meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found | ${SITE}</title><meta name="robots" content="noindex"><link rel="stylesheet" href="/css/style.css">
+writeFileSync(join(ROOT, '404.html'), fixLinks(`<!doctype html><html lang="en"><head><meta charset="utf-8">${GTAG}<meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found | ${SITE}</title><meta name="robots" content="noindex"><link rel="stylesheet" href="/css/style.css">
 <script>
 // Old per-lawyer URLs (/lawyer/<firm-slug-city>/) were retired Jun 2026. GitHub
 // Pages cannot 301, so send those visitors (and crawlers that still hold the
 // link) to a search for the firm name instead of a dead end.
 (function () {
   var m = location.pathname.match(/^\\/lawyer\\/([a-z0-9-]+)\\/?$/);
-  if (m) location.replace('/search/?q=' + encodeURIComponent(m[1].replace(/-/g, ' ')));
+  if (m) { location.replace('/search/?q=' + encodeURIComponent(m[1].replace(/-/g, ' '))); return; }
+  // Before Dec 2026 Georgia lived at the root (/marietta/, /area/…). Send those
+  // URLs to the same path under /ga/. A path that already starts with a state
+  // code is a real 404 and stays here, so this can never loop.
+  var seg = location.pathname.split('/')[1] || '';
+  var states = ${JSON.stringify(STATES.map(s => s.code))};
+  if (seg && states.indexOf(seg) < 0) location.replace('/${DEFAULT_STATE}' + location.pathname + location.search + location.hash);
 })();
-</script></head><body class="static">${NOSCRIPT}${headerHTML()}<main class="view static-wrap"><h1 class="static-h1">Page not found</h1><p class="static-sub">That page doesn’t exist. Browse the directory instead.</p><p><a class="btn btn--primary" href="/directory/">Browse all Georgia lawyers</a></p></main>${footerHTML()}</body></html>`);
+</script></head><body class="static">${NOSCRIPT}${headerHTML()}<main class="view static-wrap"><h1 class="static-h1">Page not found</h1><p class="static-sub">That page doesn’t exist. Browse the directory instead.</p><p><a class="btn btn--primary" href="/directory/">Browse all Georgia lawyers</a></p></main>${footerHTML()}</body></html>`));
 
 // ── sitemap + robots ───────────────────────────────────────────────────────────
-sitemap.unshift({ loc: ORIGIN + '/', priority: 1.0 });
+const stateRuns = LIVE_STATES.map(st => {
+  const f = join(BUILD_DIR, `state-${st.code}.json`);
+  if (!existsSync(f)) throw new Error(`missing ${f}: run scripts/build.mjs (it builds each state before the national pass)`);
+  return JSON.parse(readFileSync(f, 'utf8'));
+});
+for (const r of stateRuns) { sitemap.push(...r.sitemap); for (const w of r.written) written.add(w); }
+sitemap.sort((a, b) => b.priority - a.priority || a.loc.localeCompare(b.loc));
 const today = new Date().toISOString().slice(0, 10);
 writeFileSync(join(ROOT, 'sitemap.xml'),
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
@@ -1402,29 +1509,28 @@ self.addEventListener('fetch', (e) => {
 `);
 
 // ── prune orphaned page folders (generator writes; this removes the stale) ────
-const RESERVED = new Set(['css', 'js', 'data', 'scripts', 'assets', 'node_modules', '.git', '.github', '.vscode']);
-const HUBS = new Set(['county', 'zip', 'area', 'lawyer', 'firms', 'attorneys', 'directory']);
+const RESERVED = new Set(['css', 'js', 'data', 'scripts', 'assets', 'node_modules', '.git', '.github', '.vscode', '.claude']);
+const writtenPrefixes = new Set();
+for (const w of written) { const parts = w.split('/'); for (let i = 1; i <= parts.length; i++) writtenPrefixes.add(parts.slice(0, i).join('/')); }
 let pruned = 0;
-for (const e of readdirSync(ROOT, { withFileTypes: true })) {
-  if (!e.isDirectory() || RESERVED.has(e.name)) continue;
-  if (HUBS.has(e.name)) {
-    if (e.name === 'directory') continue;
-    for (const sub of readdirSync(join(ROOT, e.name), { withFileTypes: true })) {
-      if (sub.isDirectory() && !written.has(`${e.name}/${sub.name}`)) { rmSync(join(ROOT, e.name, sub.name), { recursive: true, force: true }); pruned++; }
+const prune = (rel) => {
+  for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (!rel && RESERVED.has(e.name)) continue;
+    if (!writtenPrefixes.has(r)) {
+      // only folders this generator owns (they hold an index.html somewhere)
+      const owns = (d) => existsSync(join(ROOT, d, 'index.html')) || readdirSync(join(ROOT, d), { withFileTypes: true }).some(x => x.isDirectory() && owns(`${d}/${x.name}`));
+      if (owns(r)) { rmSync(join(ROOT, r), { recursive: true, force: true }); pruned++; }
+      continue;
     }
-    continue;
+    prune(r);
   }
-  if (!written.has(e.name)) {                          // stale page folder (old city, etc.)
-    if (existsSync(join(ROOT, e.name, 'index.html'))) { rmSync(join(ROOT, e.name), { recursive: true, force: true }); pruned++; }
-    continue;
-  }
-  for (const sub of readdirSync(join(ROOT, e.name), { withFileTypes: true })) { // stale city×area
-    if (sub.isDirectory() && !written.has(`${e.name}/${sub.name}`)) { rmSync(join(ROOT, e.name, sub.name), { recursive: true, force: true }); pruned++; }
-  }
-}
+};
+prune('');
 
 const idx = sitemap.length;
-console.log(`Generated ${idx} indexable pages (+ noindex thin pages), pruned ${pruned} orphan folder(s).`);
-console.log(`  cities ${nf(CITIES.length)} · counties ${nf(COUNTIES.length)} · zips ${nf(ZIPS.length)} · areas ${AREAS.length} · pre-rendered home · /directory/`);
-console.log(`  per page: unique intro + FAQ (FAQPage) + Breadcrumb + ItemList(LegalService) + geo meta`);
-console.log(`  wrote index.html, 404.html, sitemap.xml (${idx}), robots.txt`);
+console.log(`national: sitemap ${idx} URLs across ${LIVE_STATES.map(s => '/' + s.code + '/').join(' ')} + shared pages, pruned ${pruned} stale folder(s).`);
+console.log(`  wrote index.html (state picker), 404.html, sitemap.xml, robots.txt, sw.js, js/data/city-centroids.js`);
+
+}  // end national pages (NATIONAL)
