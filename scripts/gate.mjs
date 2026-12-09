@@ -1,13 +1,14 @@
 // gate.mjs — shared ingest logic for the Bing Maps scraper CSVs.
 // Used by import-csv.mjs (merge + write) and scan-downloads.mjs (classify files).
 //
-// The gate keeps ONLY GA law-practice rows. Practice-area inference is name-first
+// The gate keeps ONLY law-practice rows in a served state (js/data/states.js). Practice-area inference is name-first
 // and uses WORD-BOUNDARY matching, so bare synonyms ("law", "legal") can't false
 // match substrings like "lawn", "Lawrence", or "outlaw" when scanning mixed
 // folders that also hold non-law scrapes.
 
 import { readFileSync } from 'node:fs';
 import { CATEGORIES, SUBAREAS } from '../js/data/categories.js';
+import { stateOfAddress } from '../js/data/states.js';
 
 export const kebab = (s) => (s || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -77,10 +78,12 @@ export function entityKindOf(name) {
 
 export const stateOf = (addr) => (addr || '').split(',').pop().trim().split(/\s+/)[0];
 export const isGA = (addr) => { const s = stateOf(addr); return s === 'GA' || s === 'Georgia'; };
+// Any state in js/data/states.js (served or queued for rollout).
+export const isServed = (addr) => !!stateOfAddress(addr);
 
 export function isLawyerRow(r) {
   const addr = r['Address'] || '';
-  if (!isGA(addr)) return false;
+  if (!isServed(addr)) return false;
   const nm = r['Name'] || '';
   if (!nm) return false;
   if (NAME_EXCLUDE.test(nm)) return false;
@@ -105,6 +108,8 @@ export const cityNameFromAddr = (addr) => {
   return CITY_FIXUPS[clean.toLowerCase()] || clean;
 };
 export const citySlugOf = (r) => kebab(cityNameFromAddr(r['Address'])) || '_unknown';
+// Store file key: <state code>/<city slug>, e.g. "sc/greenville".
+export const storeKeyOf = (r) => `${(stateOfAddress(r['Address']) || { code: '_' }).code}/${citySlugOf(r)}`;
 export const rawKey = (r) => ((r['ID'] || '').trim()) || `${(r['Name'] || '').toLowerCase()}|${(r['Address'] || '').toLowerCase()}`;
 
 export const JUNK_EMAIL = /(stripe|zoca|chargebee|yelp|vagaro|twilio|microsoft|mixpanel|uxcam|moengage|imagekit|styleseat|clarity|birdeye|wix\.|squarespace|godaddy|sentry|cloudflare|gmail\.com|hotmail|yahoo\.com|naver|uol\.com|aol\.com)/i;

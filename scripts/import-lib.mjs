@@ -16,9 +16,10 @@ import { writeFileSync, readFileSync, readdirSync, mkdirSync, existsSync, rmSync
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { stateOfAddress } from '../js/data/states.js';
 import {
   kebab, inferType, inferFocus, entityKindOf, isGA, isLawyerRow,
-  cityNameFromAddr, citySlugOf, rawKey, JUNK_EMAIL, JUNK_LOCAL,
+  cityNameFromAddr, citySlugOf, storeKeyOf, rawKey, JUNK_EMAIL, JUNK_LOCAL,
 } from './gate.mjs';
 
 const STORE_DIR = fileURLToPath(new URL('../data/cities/', import.meta.url));
@@ -103,12 +104,16 @@ function pickEmail(raw) {
 // use this to skip rows that already exist before merging a new source.
 export function loadStore() {
   const store = [];
-  if (existsSync(STORE_DIR)) {
-    for (const f of readdirSync(STORE_DIR)) {
-      if (!f.endsWith('.json')) continue;
-      try { store.push(...JSON.parse(readFileSync(join(STORE_DIR, f), 'utf8'))); } catch { /* skip */ }
+  // data/cities/<state>/<city>.json (one folder per state; older flat files at
+  // the top level are still read so a pre-split store migrates on next write).
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) { walk(join(dir, e.name)); continue; }
+      if (!e.name.endsWith('.json')) continue;
+      try { store.push(...JSON.parse(readFileSync(join(dir, e.name), 'utf8'))); } catch { /* skip */ }
     }
-  }
+  };
+  if (existsSync(STORE_DIR)) walk(STORE_DIR);
   return store;
 }
 
@@ -153,9 +158,10 @@ export function buildStore(csvRows, fileCount, label = 'CSV') {
   rmSync(STORE_DIR, { recursive: true, force: true });
   mkdirSync(STORE_DIR, { recursive: true });
   const byCityStore = {};
-  for (const r of kept) (byCityStore[citySlugOf(r)] ??= []).push(r);
-  for (const [slug, rows] of Object.entries(byCityStore)) {
-    writeFileSync(join(STORE_DIR, `${slug}.json`), '[\n' + rows.map(r => JSON.stringify(r)).join(',\n') + '\n]\n');
+  for (const r of kept) (byCityStore[storeKeyOf(r)] ??= []).push(r);
+  for (const [key, rows] of Object.entries(byCityStore)) {
+    mkdirSync(join(STORE_DIR, key.split('/')[0]), { recursive: true });
+    writeFileSync(join(STORE_DIR, `${key}.json`), '[\n' + rows.map(r => JSON.stringify(r)).join(',\n') + '\n]\n');
   }
   const addedToStore = kept.filter(r => !priorKeys.has(rawKey(r))).length;
 
@@ -168,7 +174,8 @@ export function buildStore(csvRows, fileCount, label = 'CSV') {
     if (id && seenId.has(id)) { stats.dupes++; continue; }
     if (id) seenId.add(id);
     const addr = r['Address'] || '';
-    if (!isGA(addr)) { stats.nonGA++; continue; }
+    const ST = stateOfAddress(addr);
+    if (!ST) { stats.nonGA++; continue; }
     const nm = r['Name'] || '';
     const type = inferType(nm, r['Category'] || '');
     if (!type) { stats.off++; continue; }
@@ -222,16 +229,17 @@ export function buildStore(csvRows, fileCount, label = 'CSV') {
     // Prefer the zip right after the state ("…, GA 30060"); fall back to the last
     // 5-digit group. Validate it's a real GA range (300xx–319xx, 398xx–399xx) so a
     // 5-digit street number never becomes a bogus zip page.
-    const zipCand = (addr.match(/\bGA\s+(\d{5})\b/) || [])[1]
+    const zipCand = (addr.match(new RegExp(`\\b${ST.abbr}\\s+(\\d{5})\\b`)) || [])[1]
       || (addr.match(/(\d{5})(?:-\d{4})?\s*$/) || [])[1]
       || (addr.match(/\b(\d{5})\b/g) || []).pop();
-    const zip = zipCand && /^(3[01]\d{3}|39[89]\d{2})$/.test(zipCand) ? zipCand : null;
+    const zip = zipCand && ST.zip.test(zipCand) ? zipCand : null;
     // review-weighted rating + total reviews across every source seen so far; later
     // dupe rows (same firm, other source) fold their reviews in via aggRatings above
     const { rating, reviews } = aggRatings(ratings);
 
     const listing = {
-      id: kebab(`${nm}-${cityName}`).slice(0, 60),
+      id: (ST.abbr === 'GA' ? kebab(`${nm}-${cityName}`) : kebab(`${nm}-${cityName}`).slice(0, 56) + '-' + ST.code).slice(0, 60),
+      state: ST.abbr,
       name: nm, city: kebab(cityName), cityName, type, entity: entityKindOf(nm),
       focus: inferFocus(nm, r['Category'] || ''),
       tier: r.tier || 'free', paid: r.paid || false, paidAt: r.paidAt || null, paidDays: r.paidDays || 30,
@@ -280,7 +288,7 @@ export function buildStore(csvRows, fileCount, label = 'CSV') {
     byEntity[s.entity] = (byEntity[s.entity] || 0) + 1;
   }
   console.log(`Store: ${stats.store} law rows across ${Object.keys(byCityStore).length} per-city files in data/cities/ (+${stats.added} new from ${stats.files} ${label}(s); pruned ${stats.pruned} off-vertical rows).`);
-  console.log(`Imported ${out.length} GA law practices from the store.`);
+  console.log(`Imported ${out.length} law practices from the store (${[...new Set(out.map(l => l.state))].join(", ")}).`);
   console.log(`  dropped: ${stats.nonGA} non-GA, ${stats.off} off-vertical, ${stats.dupes} dupes; merged ${stats.merged || 0} same-firm rows (reviews added up)`);
   console.log(`  entity:`, byEntity);
   console.log(`  types:`, byType);
